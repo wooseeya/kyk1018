@@ -1436,6 +1436,13 @@
           <button data-meal="lunch" onclick="openMenuPicker('lunch')">점심</button>
           <button data-meal="dinner" onclick="openMenuPicker('dinner')">저녁</button>
         </div>
+        <div id="mp-source-tabs" class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] text-stonewarm">목록:</span>
+          <button data-src="all" onclick="setMpSource('all')">전체</button>
+          <button data-src="breakfast" onclick="setMpSource('breakfast')">아침 메뉴</button>
+          <button data-src="lunch" onclick="setMpSource('lunch')">점심 메뉴</button>
+          <button data-src="dinner" onclick="setMpSource('dinner')">저녁 메뉴</button>
+        </div>
         <input id="mp-search" type="text" oninput="renderMenuPicker()" placeholder="메뉴 이름이나 재료로 찾기 (예: 두부, 국수)" class="w-full text-xs bg-ivory border border-sand rounded-lg px-3 py-2 focus:outline-none focus:border-brand" />
       </div>
       <div id="mp-list" class="overflow-y-auto px-5 py-3 space-y-1.5"></div>
@@ -1781,7 +1788,21 @@
       const list = [...RECIPE_DB[meal].filter(r => !hidden.has(r.menu)), ...mine];
       return list.length ? list : RECIPE_DB[meal];
     }
-    function findRecipe(meal, menu) { return recipesFor(meal).find(r => r.menu === menu); }
+    // 모든 끼니의 레시피를 한 목록으로 (같은 이름은 한 번만). from = 원래 속한 끼니
+    function allRecipes() {
+      const seen = new Set();
+      const out = [];
+      MEAL_KEYS.forEach(k => recipesFor(k).forEach(r => {
+        if (seen.has(r.menu)) return;
+        seen.add(r.menu);
+        out.push({ r, from: k });
+      }));
+      return out;
+    }
+    // 해당 끼니 레시피에서 먼저 찾고, 없으면 다른 끼니 레시피에서도 찾음 (아침 메뉴를 점심·저녁으로 정할 수 있게)
+    function findRecipe(meal, menu) {
+      return recipesFor(meal).find(r => r.menu === menu) || (allRecipes().find(x => x.r.menu === menu) || {}).r;
+    }
 
     function dishFor(meal) {
       const date = state.mealDate || todayKey();
@@ -1934,6 +1955,8 @@
     // 원하는 레시피를 오늘 메뉴로 지정
     // ===== 끼니 메뉴 직접 고르기 =====
     let mpMeal = 'dinner';
+    let mpSource = 'all'; // 어느 끼니의 레시피 목록에서 고를지: all | breakfast | lunch | dinner
+    function setMpSource(src) { mpSource = src; renderMenuPicker(); }
     function openMenuPicker(meal) {
       const switching = document.getElementById('modal-menu-pick').classList.contains('hidden') === false;
       mpMeal = MEAL_KEYS.includes(meal) ? meal : 'dinner';
@@ -1950,19 +1973,28 @@
         const on = b.dataset.meal === mpMeal;
         b.className = `px-3 py-1 rounded-lg text-[11px] font-semibold border ${on ? 'bg-brand text-white border-brand' : 'bg-white text-stonewarm border-sand hover:text-brand'}`;
       });
+      document.querySelectorAll('#mp-source-tabs button').forEach(b => {
+        const on = b.dataset.src === mpSource;
+        b.className = `px-2.5 py-1 rounded-lg text-[10px] font-semibold border ${on ? 'bg-charcoal text-white border-charcoal' : 'bg-white text-stonewarm border-sand hover:text-brand'}`;
+      });
       const q = document.getElementById('mp-search').value.trim();
       const current = dishFor(mpMeal).menu;
-      const list = recipesFor(mpMeal).filter(r => !q || r.menu.includes(q) || (r.ing || []).some(i => i.includes(q)));
+      // 전체: 선택한 끼니의 레시피를 먼저, 그 뒤에 다른 끼니의 레시피
+      const list = allRecipes()
+        .filter(x => mpSource === 'all' || x.from === mpSource)
+        .sort((a, b) => (b.from === mpMeal) - (a.from === mpMeal))
+        .map(x => Object.assign({}, x.r, { _from: x.from }))
+        .filter(r => !q || r.menu.includes(q) || (r.ing || []).some(i => i.includes(q)));
       document.getElementById('mp-list').innerHTML = list.length ? list.map(r => {
         const on = r.menu === current;
         return `<button onclick="pickMenu(this.dataset.menu)" data-menu="${escapeHtml(r.menu)}" class="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left ${on ? 'border-brand bg-brand-light' : 'border-sand bg-white hover:border-brand-border hover:bg-brand-light/40'}">
           <span class="min-w-0">
             <span class="block text-xs font-semibold text-charcoal truncate">${escapeHtml(r.menu)}${r.custom ? ' ✍️' : ''}</span>
-            <span class="block text-[10px] text-stonewarm truncate">${escapeHtml(r.time || '')}${r.kcal ? ' · ' + escapeHtml(r.kcal) : ''} · ${escapeHtml((r.ing || []).slice(0, 3).join(', '))}</span>
+            <span class="block text-[10px] text-stonewarm truncate">${r._from !== mpMeal ? `<b>${MEAL_LABEL[r._from]} 메뉴</b> · ` : ''}${escapeHtml(r.time || '')}${r.kcal ? ' · ' + escapeHtml(r.kcal) : ''} · ${escapeHtml((r.ing || []).slice(0, 3).join(', '))}</span>
           </span>
           <span class="shrink-0 text-[10px] font-bold ${on ? 'text-brand' : 'text-stonewarm'}">${on ? '✓ 오늘 메뉴' : '선택'}</span>
         </button>`;
-      }).join('') : `<div class="text-[11px] text-stonewarm p-4 text-center rounded-xl border border-dashed border-sand">'${escapeHtml(q)}'에 맞는 ${MEAL_LABEL[mpMeal]} 레시피가 없어요.<br>아래 <b>+ 내 레시피로 추가</b>로 등록할 수 있어요.</div>`;
+      }).join('') : `<div class="text-[11px] text-stonewarm p-4 text-center rounded-xl border border-dashed border-sand">${q ? `'${escapeHtml(q)}'에 맞는` : ''} 레시피가 없어요.<br>아래 <b>+ 내 레시피로 추가</b>로 등록할 수 있어요.</div>`;
     }
 
     function pickMenu(menu) {
@@ -3805,10 +3837,12 @@
         }
         if (hit) {
           const { dish } = hit;
-          if (wantsSet) { setTodayMenu(hit.meal, dish.menu); }
+          // "아침/점심/저녁"을 말했으면 그 끼니로, 안 말했으면 레시피가 원래 속한 끼니로 정함
+          const target = mealMentioned ? meal : hit.meal;
+          if (wantsSet) { setTodayMenu(target, dish.menu); }
           reply = `<b>'${E(dish.menu)}'</b> 레시피를 찾았어요 (${E(dish.time || '')}${dish.kcal ? ', ' + E(dish.kcal) : ''})` +
-            (wantsSet ? ` — 오늘 ${MEAL_LABEL[hit.meal]} 메뉴로 정했어요 ✅` : ' — 열어드릴게요 🍳 (마음에 들면 모달에서 “오늘 메뉴로 정하기”를 눌러주세요)');
-          setTimeout(() => openRecipeModal(hit.meal, dish.menu), 450);
+            (wantsSet ? ` — 오늘 ${MEAL_LABEL[target]} 메뉴로 정했어요 ✅` : ' — 열어드릴게요 🍳 아침·점심·저녁 중 정할 끼니를 고르거나, 그냥 닫아도 돼요.');
+          setTimeout(() => openRecipeModal(wantsSet ? target : hit.meal, dish.menu), 450);
         } else if (wantedMenu.replace(/\s/g, '').length >= 2) {
           // 등록된 레시피에 없는 메뉴 → 오늘 메뉴로 대체하지 않고 만개의 레시피 검색으로 연결
           const q = wantedMenu.length > 2 ? wantedMenu.replace(/(을|를)$/, '') : wantedMenu;
@@ -4107,6 +4141,13 @@
     let currentRecipeMeal = 'dinner';
     let currentRecipe = null;
 
+    // 지금 보고 있는 레시피를 오늘의 아침/점심/저녁 중 선택한 끼니 메뉴로 지정
+    function assignRecipeToMeal(meal) {
+      if (!currentRecipe) return;
+      setTodayMenu(meal, currentRecipe.menu);
+      openRecipeModal(meal);
+    }
+
     // meal: 끼니, menu(선택): 특정 레시피 미리보기 (없으면 오늘의 메뉴)
     function openRecipeModal(meal, menu) {
       currentRecipeMeal = MEAL_KEYS.includes(meal) ? meal : 'dinner';
@@ -4116,16 +4157,19 @@
       const isToday = dish === today;
       document.getElementById('recipe-modal-badge').textContent = isToday
         ? `오늘의 ${MEAL_LABEL[currentRecipeMeal]} 레시피 · ${todayKey().slice(5).replace('-', '/')}`
-        : `${MEAL_LABEL[currentRecipeMeal]} 레시피 미리보기`;
+        : '레시피 미리보기 · 아래에서 끼니를 고르세요';
       document.getElementById('recipe-modal-title').textContent = dish.menu + (dish.custom ? ' ✍️' : '');
       document.getElementById('recipe-modal-meta').textContent = `조리시간 ${dish.time}${dish.kcal ? ` · ${dish.kcal}` : ''}${dish.custom ? ' · 내 레시피' : ' · 1인분 기준'}`;
       document.getElementById('recipe-modal-actions').innerHTML =
-        (isToday ? '' : `<button onclick="setTodayMenu('${currentRecipeMeal}', currentRecipe.menu); openRecipeModal('${currentRecipeMeal}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand text-white">✓ 오늘 ${MEAL_LABEL[currentRecipeMeal]}으로 정하기</button>`) +
+        // 이 레시피를 오늘 어느 끼니로 정할지 선택 (이미 그 끼니 메뉴인 곳은 제외) — 고르지 않고 닫아도 됨
+        MEAL_KEYS.filter(k => dishFor(k).menu !== dish.menu).map(k =>
+          `<button onclick="assignRecipeToMeal('${k}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold ${isToday ? 'bg-white border border-brand-border text-brand hover:bg-brand-light' : 'bg-brand text-white hover:bg-brand-hover'}">✓ 오늘 ${MEAL_LABEL[k]}으로 정하기</button>`).join('') +
+        (isToday ? '' : `<button onclick="closeModal('modal-recipe')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-ivory border border-sand text-charcoal hover:text-brand">닫기 (정하지 않음)</button>`) +
         (dish.source ? `<button onclick="openSourceLink(currentRecipe.source)" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100">🔗 원본 레시피 (${escapeHtml(linkHost(dish.source))})</button>` : '') +
         (dish.custom ? `<button onclick="closeModal('modal-recipe'); openRecipeManager('${currentRecipeMeal}', ${dish.id})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-ivory border border-sand text-charcoal hover:text-brand">✏️ 수정</button>` : '') +
         `<button onclick="closeModal('modal-recipe'); openRecipeManager('${currentRecipeMeal}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-ivory border border-sand text-charcoal hover:text-brand">📚 레시피 목록 · 내 레시피 추가</button>`;
       document.querySelectorAll('#recipe-meal-tabs button').forEach(b => {
-        const on = b.dataset.meal === currentRecipeMeal;
+        const on = isToday && b.dataset.meal === currentRecipeMeal; // 미리보기 중에는 어느 탭도 고정 표시하지 않음
         b.className = `px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${on ? 'bg-brand text-white border-brand' : 'bg-white text-stonewarm border-sand hover:text-brand'}`;
       });
 
